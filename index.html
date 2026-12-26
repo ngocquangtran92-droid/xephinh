@@ -64,8 +64,8 @@ button:active,button.active{background:rgba(56,189,248,.28);border-color:#38bdf8
   </div>
   <div class="bar" id="bar">
     <button data-act="left" data-label="◀" aria-label="Sang trái"></button>
-    <button data-act="turn" data-label="⟳" aria-label="Xoay"></button>
     <button data-act="drop" data-label="▼▼" aria-label="Thả"></button>
+    <button data-act="turn" data-label="⟳" aria-label="Xoay"></button>
     <button data-act="right" data-label="▶" aria-label="Sang phải"></button>
   </div>
 </div>
@@ -78,6 +78,10 @@ function fit(){
   if(!w||!h)return;
   const s=Math.min(w/COLS,h/ROWS);
   cv.style.width=s*COLS+'px';cv.style.height=s*ROWS+'px';
+  // Vẽ đúng số điểm ảnh thật của màn hình để cạnh bo không bị nhòe
+  const d=window.devicePixelRatio||1;
+  cv.width=Math.round(s*COLS*d);cv.height=Math.round(s*ROWS*d);
+  g.setTransform(cv.width/(COLS*S),0,0,cv.height/(ROWS*S),0,0);
 }
 // Bộ khối cổ điển gọn: 2–4 ô
 const SHAPES=[[['11'],'#34d399'],[['111'],'#38bdf8'],[['10','11'],'#a78bfa'],[['11','11'],'#fbbf24'],[['1111'],'#22d3ee'],[['100','111'],'#f97316'],[['111','010'],'#e879f9']];

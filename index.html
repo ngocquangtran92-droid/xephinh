@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0b1120">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Gạch Neon">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>Gạch Neon</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;overflow:hidden;touch-action:none;background:#0f172a;color:#f8fafc;font-family:system-ui,-apple-system,sans-serif}
+@media (display-mode:standalone),(display-mode:fullscreen){html,body{height:100vh}}
+body{display:flex;justify-content:center;padding:calc(8px + env(safe-area-inset-top,0px)) 8px calc(8px + env(safe-area-inset-bottom,0px))}
+.app{width:min(100%,480px);height:100%;display:flex;flex-direction:column;gap:8px}
+.hud,.stage{border:1px solid rgba(148,163,184,.28);background:#162033;border-radius:14px}
+.hud{display:flex;align-items:center;justify-content:space-around;gap:8px;padding:8px}
+.hud span{display:block;font-size:.65rem;color:#94a3b8}.hud strong{font-variant-numeric:tabular-nums;color:#38bdf8}
+#next{width:40px;height:32px;flex-shrink:0}
+.hud{gap:4px}.hud strong{font-size:.9rem}#pauseBtn{padding:0;min-width:44px}
+.stage{flex:1;min-height:0;position:relative;background:#070d1a;overflow:hidden}
+#game{display:block;margin:auto}
+.stage{display:flex;border:0;background:none}
+button{font:600 .9rem inherit;font-family:inherit;color:#f8fafc;background:rgba(255,255,255,.07);border:1px solid rgba(148,163,184,.28);border-radius:12px;min-height:44px;padding:0 14px;touch-action:none}
+button:active,button.active{background:rgba(56,189,248,.28);border-color:#38bdf8}
+.overlay{position:absolute;inset:0;background:rgba(9,14,26,.9);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:20px;text-align:center}
+.overlay.hidden{display:none}
+.overlay p{font-size:.86rem;line-height:1.55;color:#cbd5e1;max-width:300px}
+.overlay button{width:min(100%,240px)}
+.overlay{overflow-y:auto;justify-content:safe center;gap:10px}.overlay>*{flex-shrink:0}
+#startBtn{border:0;background:linear-gradient(135deg,#38bdf8,#a78bfa);color:#090e1a}
+.bar{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.bar button{height:60px;font-size:1.3rem}
+.bar button::before{content:attr(data-label);pointer-events:none}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="hud">
+    <div><span>Điểm</span><strong id="score">0</strong></div>
+    <div><span>Hàng</span><strong id="lines">0</strong></div>
+    <div><span>Cấp</span><strong id="level">1</strong></div>
+    <div><span>Rác</span><strong id="junkTime">25s</strong></div>
+    <div><span>Kỷ lục</span><strong id="best">0</strong></div>
+    <canvas id="next" width="110" height="90" aria-label="Khối tiếp theo"></canvas>
+    <button id="pauseBtn">⏸</button>
+  </header>
+  <div class="stage">
+    <canvas id="game" width="400" height="720"></canvas>
+    <div class="overlay" id="overlay">
+      <h1 id="title">Gạch Neon</h1>
+      <p id="desc">Lấp kín hàng ngang để ghi điểm. Hàng rác đẩy từ dưới lên, ăn hàng để dọn. Chạm để xoay, kéo ngang để dời, vuốt xuống để thả.</p>
+      <button id="startBtn">Bắt đầu chơi</button>
+      <button id="newBtn" hidden>Chơi ván mới</button>
+      <button id="speedBtn">Tốc độ: Vừa</button>
+      <button id="junkBtn">Hàng rác: Bật</button>
+      <button id="soundBtn">Âm thanh: Bật</button>
+    </div>
+  </div>
+  <div class="bar" id="bar">
+    <button data-act="left" data-label="◀" aria-label="Sang trái"></button>
+    <button data-act="turn" data-label="⟳" aria-label="Xoay"></button>
+    <button data-act="drop" data-label="▼▼" aria-label="Thả"></button>
+    <button data-act="right" data-label="▶" aria-label="Sang phải"></button>
+  </div>
+</div>
+<script>
+const $=id=>document.getElementById(id), cv=$('game'), g=cv.getContext('2d'), ng=$('next').getContext('2d');
+const COLS=10, ROWS=18, S=40;
+// Sân cố định 10×18, chỉ co giãn kích thước ô theo màn hình
+function fit(){
+  const st=cv.parentElement, w=st.clientWidth, h=st.clientHeight;
+  if(!w||!h)return;
+  const s=Math.min(w/COLS,h/ROWS);
+  cv.style.width=s*COLS+'px';cv.style.height=s*ROWS+'px';
+}
+// Bộ khối cổ điển gọn: 2–4 ô
+const SHAPES=[[['11'],'#34d399'],[['111'],'#38bdf8'],[['10','11'],'#a78bfa'],[['11','11'],'#fbbf24'],[['1111'],'#22d3ee'],[['100','111'],'#f97316'],[['111','010'],'#e879f9']];
+const LOCK_MS=500, MAX_RESETS=15;
+let bag=[],lockT=0,resets=0,parts=[],pops=[],flash=null,shake=0,combo=0,junk=true,junkT=0;
+const SPEEDS=[['Chậm',1.35],['Vừa',1],['Nhanh',.65]];
+let board,cur,nxt,score,lines,state='IDLE',speed=1,sound=true,acc=0,last=0,ac,best=0;
+try{best=+localStorage.getItem('gach_best')||0}catch(_){}
+
+function beep(f,d=.07){
+  if(!sound)return;
+  const A=window.AudioContext||window.webkitAudioContext; if(!A)return;
+  ac=ac||new A(); if(ac.state==='suspended')ac.resume();
+  const o=ac.createOscillator(), v=ac.createGain(), t=ac.currentTime;
+  o.type='triangle'; o.frequency.value=f;
+  v.gain.setValueAtTime(.2,t); v.gain.exponentialRampToValueAtTime(.001,t+d);
+  o.connect(v); v.connect(ac.destination); o.start(t); o.stop(t+d);
+}
+function make(){
+  // Túi 7: mỗi lượt đủ 7 khối, xáo trộn
+  if(!bag.length){bag=SHAPES.map((_,i)=>i);for(let i=bag.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[bag[i],bag[j]]=[bag[j],bag[i]]}}
+  const [m,c]=SHAPES[bag.pop()];
+  return {m:m.map(r=>[...r].map(Number)),c};
+}
+const fits=(m,x,y)=>m.every((r,j)=>r.every((v,i)=>!v||(x+i>=0&&x+i<COLS&&y+j<ROWS&&!board[y+j][x+i])));
+function spawn(){
+  cur=nxt; nxt=make(); cur.x=(COLS-cur.m[0].length)>>1; cur.y=0; acc=0; lockT=0; resets=0; preview();
+  if(!fits(cur.m,cur.x,cur.y))end();
+}
+function start(){
+  fit();
+  board=Array.from({length:ROWS},()=>Array(COLS).fill(0));
+  score=lines=combo=shake=junkT=0; bag=[]; parts=[];pops=[];flash=null; nxt=make(); state='PLAYING'; $('overlay').classList.add('hidden'); spawn(); hud(); beep(520);
+}
+function menu(title,desc,btn){$('newBtn').hidden=state!=='PAUSED';$('title').textContent=title;$('desc').textContent=desc;$('startBtn').textContent=btn;$('overlay').classList.remove('hidden')}
+function pause(){
+  if(state==='PLAYING'){state='PAUSED';saveGame();release();menu('Tạm dừng','Bấm Tiếp tục để chơi tiếp.','Tiếp tục')}
+  else if(state==='PAUSED'){state='PLAYING';$('overlay').classList.add('hidden')}
+}
+function end(){state='OVER';clearSave();release();menu('Hết chỗ rồi',`Điểm: ${score}. Kỷ lục: ${best}.`,'Chơi lại');beep(140,.4)}
+function saveGame(){
+  if(state!=='PLAYING'&&state!=='PAUSED')return;
+  try{localStorage.setItem('gach_save',JSON.stringify({board,cur,nxt,bag,score,lines,combo,junk,junkT,speed}))}catch(_){}
+}
+const clearSave=()=>{try{localStorage.removeItem('gach_save')}catch(_){}};
+function restore(){
+  try{
+    const d=JSON.parse(localStorage.getItem('gach_save'));
+    if(!d||d.board.length!==ROWS||d.board[0].length!==COLS)return;
+    ({board,cur,nxt,bag,score,lines,combo,junk,junkT,speed}=d);
+  }catch(_){return}
+  state='PAUSED';preview();hud();
+  $('speedBtn').textContent='Tốc độ: '+SPEEDS[speed][0];
+  $('junkBtn').textContent='Hàng rác: '+(junk?'Bật':'Tắt');
+  menu('Ván đang chơi dở',`Điểm: ${score}. Bấm Tiếp tục để chơi tiếp.`,'Tiếp tục');
+}
+function status(){
+  $('level').textContent=1+Math.floor((lines||0)/8);
+  $('junkTime').textContent=junk?Math.ceil((junkEvery()-junkT)/1000)+'s':'Tắt';
+}
+function hud(){
+  if(score>best){best=score;try{localStorage.setItem('gach_best',best)}catch(_){}}
+  $('score').textContent=score;$('lines').textContent=lines;$('best').textContent=best;
+}
+function move(dx){if(state==='PLAYING'&&fits(cur.m,cur.x+dx,cur.y)){cur.x+=dx;nudge();beep(330,.03)}}
+function turn(){
+  if(state!=='PLAYING')return;
+  const m=cur.m[0].map((_,i)=>cur.m.map(r=>r[i]).reverse());
+  for(const k of [0,-1,1,-2,2])if(fits(m,cur.x+k,cur.y)){cur.m=m;cur.x+=k;nudge();beep(440,.04);return}
+}
+// Di chuyển hoặc xoay thì được tính lại thời gian chờ (tối đa 15 lần mỗi khối)
+function nudge(){if(lockT&&resets<MAX_RESETS){lockT=0;resets++}}
+function down(){if(fits(cur.m,cur.x,cur.y+1)){cur.y++;lockT=0}}
+// Thả: rơi xuống đáy rồi chờ 0,5 giây mới dính; bấm lần nữa thì dính ngay
+function drop(){
+  if(state!=='PLAYING')return;
+  if(!fits(cur.m,cur.x,cur.y+1))return lock();
+  while(fits(cur.m,cur.x,cur.y+1)){cur.y++;score++}
+  acc=0;lockT=0;hud();beep(180);
+}
+function lock(){
+  cur.m.forEach((r,j)=>r.forEach((v,i)=>{if(v)board[cur.y+j][cur.x+i]=cur.c}));
+  beep(220);
+  const full=board.map((r,y)=>r.every(v=>v)?y:-1).filter(y=>y>=0), n=full.length;
+  if(n){
+    combo++;
+    const gain=100*n*n+50*(combo-1);
+    celebrate(full,n,gain);
+    board=board.filter((_,y)=>!full.includes(y));
+    while(board.length<ROWS)board.unshift(Array(COLS).fill(0));
+    lines+=n;score+=gain;
+  }else combo=0;
+  hud();spawn();saveGame();
+}
+// Hiệu ứng ăn điểm: chớp hàng, mảnh vỡ, chữ bay, rung, chuông
+function celebrate(full,n,gain){
+  flash={rows:full,t:1};shake=4+n*3;
+  for(const y of full)board[y].forEach((c,x)=>{
+    for(let k=0;k<5;k++)parts.push({x:x*S+S/2,y:y*S+S/2,vx:(Math.random()-.5)*360,vy:-60-Math.random()*260,t:1,c});
+  });
+  const y=Math.max(70,full[0]*S);
+  pops.push({text:'+'+gain,x:200,y,t:1,size:34+n*4,c:'#fbbf24'});
+  const word=['','','Đẹp!','Tuyệt!','Siêu đỉnh!'][n];
+  if(word)pops.push({text:word,x:200,y:y-44,t:1,size:30,c:'#f8fafc'});
+  if(combo>1)pops.push({text:'Combo x'+combo,x:200,y:y+40,t:1,size:24,c:'#34d399'});
+  [523,659,784,1047,1319].slice(0,n+2).forEach((f,i)=>setTimeout(()=>beep(f,.15),i*70));
+  try{navigator.vibrate&&navigator.vibrate(20*n)}catch(_){}
+}
+function effects(dt){
+  const s=dt/1000;
+  if(flash&&(flash.t-=s*4)<=0)flash=null;
+  shake=Math.max(0,shake-s*40);
+  for(const p of parts){p.x+=p.vx*s;p.y+=p.vy*s;p.vy+=700*s;p.t-=s*1.4}
+  for(const p of pops){p.y-=40*s;p.t-=s*.8}
+  parts=parts.filter(p=>p.t>0);pops=pops.filter(p=>p.t>0);
+}
+function drawEffects(){
+  if(flash){g.fillStyle=`rgba(255,255,255,${flash.t*.85})`;for(const y of flash.rows)g.fillRect(0,y*S,400,S)}
+  for(const p of parts){g.globalAlpha=Math.max(0,p.t);g.fillStyle=p.c;g.fillRect(p.x-4,p.y-4,8,8)}
+  g.textAlign='center';g.textBaseline='middle';
+  for(const p of pops){g.globalAlpha=Math.min(1,p.t*2);g.font=`800 ${p.size}px system-ui,sans-serif`;g.fillStyle=p.c;g.fillText(p.text,p.x,p.y)}
+  g.globalAlpha=1;
+}
+// Hàng rác: 25 giây một hàng, mỗi 8 hàng ăn được nhanh thêm 1 giây, nhanh nhất 9 giây
+const junkEvery=()=>Math.max(9,25-Math.floor(lines/8))*1000;
+function rise(){
+  junkT=0;
+  if(board[0].some(v=>v))return end();
+  // Mỗi hàng rác thủng ngẫu nhiên 2–5 ô, vị trí lộn xộn
+  const row=Array(COLS).fill('#566176');
+  for(let n=2+(Math.random()*4|0);n>0;){const x=Math.random()*COLS|0;if(row[x]){row[x]=0;n--}}
+  board.shift();board.push(row);
+  flash=null;shake=8;beep(110,.25);lockT=0;
+  if(!fits(cur.m,cur.x,cur.y)){cur.y--;if(cur.y<0||!fits(cur.m,cur.x,cur.y))end()}
+}
+function box(c,x,y,w,h,r){c.beginPath();c.roundRect?c.roundRect(x,y,w,h,r):c.rect(x,y,w,h)}
+function cell(c,x,y,color,s){
+  c.fillStyle=color+'66';c.strokeStyle=color;c.lineWidth=2.5;
+  box(c,x+2,y+2,s-4,s-4,s*.24);c.fill();c.stroke();
+}
+function preview(){
+  ng.clearRect(0,0,110,90);const s=26,m=nxt.m;
+  m.forEach((r,j)=>r.forEach((v,i)=>{if(v)cell(ng,(110-r.length*s)/2+i*s,(90-m.length*s)/2+j*s,nxt.c,s)}));
+}
+function draw(){
+  g.fillStyle='#090e1a';g.fillRect(0,0,400,ROWS*S);
+  g.strokeStyle='#38bdf8';g.lineWidth=2;g.strokeRect(1,1,398,ROWS*S-2);
+  g.fillStyle='rgba(148,163,184,.07)';
+  for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++){box(g,x*S+2,y*S+2,S-4,S-4,S*.24);g.fill()}
+  if(!board)return;
+  g.save();
+  if(shake&&state==='PLAYING')g.translate((Math.random()-.5)*shake,(Math.random()-.5)*shake);
+  board.forEach((r,y)=>r.forEach((v,x)=>{if(v)cell(g,x*S,y*S,v,S)}));
+  let gy=cur.y;while(fits(cur.m,cur.x,gy+1))gy++;
+  cur.m.forEach((r,j)=>r.forEach((v,i)=>{if(!v)return;
+    g.strokeStyle=cur.c+'55';g.lineWidth=2;box(g,(cur.x+i)*S+4,(gy+j)*S+4,S-8,S-8,S*.2);g.stroke();
+    cell(g,(cur.x+i)*S,(cur.y+j)*S,cur.c,S);
+  }));
+  // Vạch đỏ dưới đáy báo trước 3 giây
+  const remain=junkEvery()-junkT;
+  if(junk&&remain<3000){g.fillStyle='#fb7185';g.fillRect(0,ROWS*S-6,400*(1-Math.max(0,remain)/3000),6)}
+  drawEffects();
+  g.restore();
+}
+function loop(t){
+  const dt=Math.min(50,t-last);last=t;
+  if(state==='PLAYING'){
+    if(junk&&(junkT+=dt||0)>=junkEvery())rise();
+  }
+  if(state==='PLAYING'){
+    if(!fits(cur.m,cur.x,cur.y+1)){if((lockT+=dt||0)>=LOCK_MS)lock()}
+    else{acc+=dt||0;if(acc>=Math.max(120,800-Math.floor(lines/8)*70)*SPEEDS[speed][1]){acc=0;down()}}
+  }
+  if(state!=='PAUSED')effects(dt||0);
+  if(lines!==undefined)status();
+  draw();requestAnimationFrame(loop);
+}
+
+// Nút dưới: giữ ◀ ▶ để đi liên tục
+let delay,rep;
+function release(){clearTimeout(delay);clearInterval(rep);document.querySelectorAll('.bar button').forEach(b=>b.classList.remove('active'))}
+document.querySelectorAll('[data-act]').forEach(b=>{
+  b.addEventListener('pointerdown',e=>{
+    e.preventDefault();release();b.classList.add('active');
+    const a=b.dataset.act;
+    if(a==='turn')turn();else if(a==='drop')drop();
+    else{const d=a==='left'?-1:1;move(d);delay=setTimeout(()=>rep=setInterval(()=>move(d),70),180)}
+  });
+  ['pointerup','pointercancel','pointerleave'].forEach(n=>b.addEventListener(n,release));
+});
+// Cử chỉ trên sân
+let touch=null;
+cv.addEventListener('pointerdown',e=>{touch={x:e.clientX,y:e.clientY,sx:e.clientX,moved:false,t:Date.now()};cv.setPointerCapture(e.pointerId)});
+cv.addEventListener('pointermove',e=>{
+  if(!touch)return;
+  const r=cv.getBoundingClientRect(), step=r.width/COLS;
+  while(Math.abs(e.clientX-touch.x)>=step){const d=Math.sign(e.clientX-touch.x);move(d);touch.x+=d*step;touch.moved=true}
+});
+cv.addEventListener('pointerup',e=>{
+  if(!touch)return;
+  const dy=e.clientY-touch.y, dx=Math.abs(e.clientX-touch.sx);
+  if(dy>60&&dy>dx&&Date.now()-touch.t<400)drop();
+  else if(!touch.moved&&dx<10&&Math.abs(dy)<10)turn();
+  touch=null;
+});
+cv.addEventListener('pointercancel',()=>touch=null);
+['touchstart','touchend'].forEach(n=>$('bar').addEventListener(n,e=>e.preventDefault(),{passive:false}));
+['selectstart','contextmenu','dblclick'].forEach(n=>document.addEventListener(n,e=>e.preventDefault()));
+window.addEventListener('keydown',e=>{
+  const k={ArrowLeft:()=>move(-1),ArrowRight:()=>move(1),ArrowUp:turn,ArrowDown:()=>state==='PLAYING'&&down(),Space:drop,KeyP:pause}[e.code];
+  if(k){e.preventDefault();k()}
+});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){if(state==='PLAYING')pause();else saveGame()}});
+$('startBtn').addEventListener('click',e=>{e.target.blur();state==='PAUSED'?pause():start()});
+$('newBtn').addEventListener('click',e=>{e.target.blur();clearSave();start()});
+window.addEventListener('pagehide',saveGame);
+$('pauseBtn').addEventListener('click',e=>{e.target.blur();pause()});
+$('speedBtn').addEventListener('click',e=>{speed=(speed+1)%3;e.target.textContent='Tốc độ: '+SPEEDS[speed][0]});
+$('junkBtn').addEventListener('click',e=>{junk=!junk;junkT=0;e.target.textContent='Hàng rác: '+(junk?'Bật':'Tắt')});
+$('soundBtn').addEventListener('click',e=>{sound=!sound;e.target.textContent='Âm thanh: '+(sound?'Bật':'Tắt')});
+window.addEventListener('resize',fit);
+fit();
+restore();
+requestAnimationFrame(loop);
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script>
+</body>
+</html>

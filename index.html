@@ -20,7 +20,7 @@ body{display:flex;justify-content:center;padding:calc(8px + env(safe-area-inset-
 .hud{display:flex;align-items:center;justify-content:space-around;gap:8px;padding:8px}
 .hud span{display:block;font-size:.65rem;color:#94a3b8}.hud strong{font-variant-numeric:tabular-nums;color:#38bdf8}
 #next{width:40px;height:32px;flex-shrink:0}
-.hud{gap:4px}.hud strong{font-size:.9rem}#pauseBtn{padding:0;min-width:44px}
+.hud{gap:3px;padding:8px 4px}.hud strong{font-size:.85rem}#pauseBtn{padding:0;min-width:44px}
 .stage{flex:1;min-height:0;position:relative;background:#070d1a;overflow:hidden}
 #game{display:block;margin:auto}
 .stage{display:flex;border:0;background:none}
@@ -43,10 +43,11 @@ button:active,button.active{background:rgba(56,189,248,.28);border-color:#38bdf8
 <body>
 <div class="app">
   <header class="hud">
+    <div><span>Giờ</span><strong id="time">0:00</strong></div>
     <div><span>Điểm</span><strong id="score">0</strong></div>
     <div><span>Hàng</span><strong id="lines">0</strong></div>
     <div><span>Cấp</span><strong id="level">1</strong></div>
-    <div><span>Rác</span><strong id="junkTime">25s</strong></div>
+    <div><span>Dâng</span><strong id="junkTime">25s</strong></div>
     <div><span>Kỷ lục</span><strong id="best">0</strong></div>
     <canvas id="next" width="110" height="90" aria-label="Khối tiếp theo"></canvas>
     <button id="pauseBtn">⏸</button>
@@ -55,11 +56,11 @@ button:active,button.active{background:rgba(56,189,248,.28);border-color:#38bdf8
     <canvas id="game" width="400" height="720"></canvas>
     <div class="overlay" id="overlay">
       <h1 id="title">Gạch Neon</h1>
-      <p id="desc">Lấp kín hàng ngang để ghi điểm. Cứ 5 hàng được khối thưởng: 💣 nổ 3×3, gạch chớp đi xuyên xuống lỗ trống. Chạm để xoay, kéo ngang để dời, vuốt xuống để thả.</p>
+      <p id="desc">Lấp kín hàng ngang để ghi điểm. Gạch chớp đi xuyên xuống lỗ trống. Cứ 5 hàng được thưởng 💣. Chạm để xoay, kéo ngang để dời, vuốt xuống để thả.</p>
       <button id="startBtn">Bắt đầu chơi</button>
       <button id="newBtn" hidden>Chơi ván mới</button>
       <button id="speedBtn">Tốc độ: Vừa</button>
-      <button id="junkBtn">Hàng rác: Bật</button>
+      <button id="junkBtn">Hàng dâng: Bật</button>
       <button id="soundBtn">Âm thanh: Bật</button>
     </div>
   </div>
@@ -88,7 +89,8 @@ function fit(){
 const SHAPES=[[['11'],'#34d399'],[['111'],'#38bdf8'],[['10','11'],'#a78bfa'],[['11','11'],'#fbbf24'],[['1111'],'#22d3ee'],[['100','111'],'#f97316'],[['111','010'],'#e879f9']];
 const LOCK_MS=500, MAX_RESETS=15;
 const REWARD_EVERY=5, DRILL=2, BOMB=3;
-let reward=0,given=0,bag=[],lockT=0,resets=0,parts=[],pops=[],flash=null,shake=0,combo=0,junk=true,junkT=0;
+const JUNK_COLOR='#566176', MILE=5000;
+let miles=0,keepCombo=false,falls=[],played=0,reward=0,given=0,bag=[],lockT=0,resets=0,parts=[],pops=[],flash=null,shake=0,combo=0,junk=true,junkT=0;
 const SPEEDS=[['Chậm',1.35],['Vừa',1],['Nhanh',.65]];
 let board,cur,nxt,score,lines,state='IDLE',speed=1,sound=true,acc=0,last=0,ac,best=0;
 try{best=+localStorage.getItem('gach_best')||0}catch(_){}
@@ -103,11 +105,13 @@ function beep(f,d=.07){
   o.connect(v); v.connect(ac.destination); o.start(t); o.stop(t+d);
 }
 function make(){
-  // Khối thưởng: cứ 5 hàng được một khối, luân phiên bom và gạch xuyên
-  if(reward>0){reward--;return given++%2?{m:[[DRILL]],c:'#ffffff'}:{m:[[BOMB]],c:'#ef4444'}}
-  // Túi 7: mỗi lượt đủ 7 khối, xáo trộn
-  if(!bag.length){bag=SHAPES.map((_,i)=>i);for(let i=bag.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[bag[i],bag[j]]=[bag[j],bag[i]]}}
-  const [m,c]=SHAPES[bag.pop()];
+  // Khối thưởng: cứ 5 hàng được một quả bom
+  if(reward>0){reward--;return {m:[[BOMB]],c:'#ef4444'}}
+  // Túi 8: mỗi lượt đủ 7 khối và 1 gạch chớp, xáo trộn
+  if(!bag.length){bag=[...Array(SHAPES.length+1).keys()];for(let i=bag.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[bag[i],bag[j]]=[bag[j],bag[i]]}}
+  const k=bag.pop();
+  if(k===SHAPES.length)return {m:[[DRILL]],c:'#ffffff'};
+  const [m,c]=SHAPES[k];
   return {m:m.map(r=>[...r].map(Number)),c};
 }
 // Gạch xuyên: đi qua được gạch khác, miễn là trong cột còn ô trống từ vị trí đó trở xuống
@@ -119,31 +123,33 @@ function spawn(){
 function start(){
   fit();
   board=Array.from({length:ROWS},()=>Array(COLS).fill(0));
-  score=lines=combo=shake=junkT=0; bag=[]; reward=given=0; parts=[];pops=[];flash=null; nxt=make(); state='PLAYING'; $('overlay').classList.add('hidden'); spawn(); hud(); beep(520);
+  score=lines=combo=shake=junkT=0; bag=[]; reward=given=played=0; falls=[]; miles=0; keepCombo=false; parts=[];pops=[];flash=null; nxt=make(); state='PLAYING'; $('overlay').classList.add('hidden'); spawn(); hud(); beep(520);
 }
 function menu(title,desc,btn){$('newBtn').hidden=state!=='PAUSED';$('title').textContent=title;$('desc').textContent=desc;$('startBtn').textContent=btn;$('overlay').classList.remove('hidden')}
 function pause(){
   if(state==='PLAYING'){state='PAUSED';saveGame();release();menu('Tạm dừng','Bấm Tiếp tục để chơi tiếp.','Tiếp tục')}
   else if(state==='PAUSED'){state='PLAYING';$('overlay').classList.add('hidden')}
 }
-function end(){state='OVER';clearSave();release();menu('Hết chỗ rồi',`Điểm: ${score}. Kỷ lục: ${best}.`,'Chơi lại');beep(140,.4)}
+function end(){state='OVER';clearSave();release();menu('Hết chỗ rồi',`Thời gian: ${clock(played)}. Điểm: ${score}. Kỷ lục: ${best}.`,'Chơi lại');beep(140,.4)}
 function saveGame(){
-  if(state!=='PLAYING'&&state!=='PAUSED')return;
-  try{localStorage.setItem('gach_save',JSON.stringify({reward,given,board,cur,nxt,bag,score,lines,combo,junk,junkT,speed}))}catch(_){}
+  if(falls.length||state!=='PLAYING'&&state!=='PAUSED')return;
+  try{localStorage.setItem('gach_save',JSON.stringify({miles,played,reward,given,board,cur,nxt,bag,score,lines,combo,junk,junkT,speed}))}catch(_){}
 }
 const clearSave=()=>{try{localStorage.removeItem('gach_save')}catch(_){}};
 function restore(){
   try{
     const d=JSON.parse(localStorage.getItem('gach_save'));
     if(!d||d.board.length!==ROWS||d.board[0].length!==COLS)return;
-    ({reward=0,given=0,board,cur,nxt,bag,score,lines,combo,junk,junkT,speed}=d);
+    ({miles=Math.floor(d.score/MILE),played=0,reward=0,given=0,board,cur,nxt,bag,score,lines,combo,junk,junkT,speed}=d);
   }catch(_){return}
   state='PAUSED';preview();hud();
   $('speedBtn').textContent='Tốc độ: '+SPEEDS[speed][0];
-  $('junkBtn').textContent='Hàng rác: '+(junk?'Bật':'Tắt');
+  $('junkBtn').textContent='Hàng dâng: '+(junk?'Bật':'Tắt');
   menu('Ván đang chơi dở',`Điểm: ${score}. Bấm Tiếp tục để chơi tiếp.`,'Tiếp tục');
 }
+const clock=ms=>{const s=Math.floor(ms/1000),m=Math.floor(s/60);return m+':'+String(s%60).padStart(2,'0')};
 function status(){
+  $('time').textContent=clock(played);
   $('level').textContent=1+Math.floor((lines||0)/8);
   $('junkTime').textContent=junk?Math.ceil((junkEvery()-junkT)/1000)+'s':'Tắt';
 }
@@ -151,25 +157,28 @@ function hud(){
   if(score>best){best=score;try{localStorage.setItem('gach_best',best)}catch(_){}}
   $('score').textContent=score;$('lines').textContent=lines;$('best').textContent=best;
 }
-function move(dx){if(state==='PLAYING'&&fits(cur.m,cur.x+dx,cur.y)){cur.x+=dx;nudge();beep(330,.03)}}
+function move(dx){if(state==='PLAYING'&&!falls.length&&fits(cur.m,cur.x+dx,cur.y)){cur.x+=dx;nudge();beep(330,.03)}}
 function turn(){
-  if(state!=='PLAYING')return;
+  if(state!=='PLAYING'||falls.length)return;
   const m=cur.m[0].map((_,i)=>cur.m.map(r=>r[i]).reverse());
   for(const k of [0,-1,1,-2,2])if(fits(m,cur.x+k,cur.y)){cur.m=m;cur.x+=k;nudge();beep(440,.04);return}
 }
 // Di chuyển hoặc xoay thì được tính lại thời gian chờ (tối đa 15 lần mỗi khối)
 function nudge(){if(lockT&&resets<MAX_RESETS){lockT=0;resets++}}
-function down(){if(fits(cur.m,cur.x,cur.y+1)){cur.y++;lockT=0}}
+function down(){if(!falls.length&&fits(cur.m,cur.x,cur.y+1)){cur.y++;lockT=0}}
 // Thả: rơi xuống đáy rồi chờ 0,5 giây mới dính; bấm lần nữa thì dính ngay
 function drop(){
-  if(state!=='PLAYING')return;
+  if(state!=='PLAYING'||falls.length)return;
   if(!fits(cur.m,cur.x,cur.y+1))return lock();
   while(fits(cur.m,cur.x,cur.y+1)){cur.y++;score++}
   acc=0;lockT=0;hud();beep(180);
 }
 function lock(){
-  if(cur.m[0][0]===BOMB)explode();
+  if(cur.m[0][0]===BOMB){explode();if(falls.length)return} // chờ gạch rơi xong
   else{cur.m.forEach((r,j)=>r.forEach((v,i)=>{if(v)board[cur.y+j][cur.x+i]=cur.c}));beep(220)}
+  settle();
+}
+function settle(){
   const full=board.map((r,y)=>r.every(v=>v)?y:-1).filter(y=>y>=0), n=full.length;
   if(n){
     combo++;
@@ -178,12 +187,63 @@ function lock(){
     board=board.filter((_,y)=>!full.includes(y));
     while(board.length<ROWS)board.unshift(Array(COLS).fill(0));
     const got=Math.floor((lines+n)/REWARD_EVERY)-Math.floor(lines/REWARD_EVERY);
-    if(got){reward+=got;pops.push({text:'Có khối thưởng!',x:200,y:120,t:1.4,size:28,c:'#34d399'})}
+    reward+=got;
     lines+=n;score+=gain;
-  }else combo=0;
-  hud();spawn();saveGame();
+  }else if(!keepCombo)combo=0;
+  keepCombo=false;
+  hud();
+  if(milestone())return; // chờ gạch rơi xong rồi settle() chạy lại
+  spawn();saveGame();
 }
 // Hiệu ứng ăn điểm: chớp hàng, mảnh vỡ, chữ bay, rung, chuông
+// Cho các ô nằm trên hàng bottom trong một cột rơi xuống, kèm hiệu ứng
+function collapse(x,bottom,wait=.2,pull=30){
+  for(let y=bottom;y>=0;y--){
+    if(!board[y][x])continue;
+    let t=y;while(t+1<ROWS&&!board[t+1][x])t++;
+    if(t>y){board[t][x]=board[y][x];board[y][x]=0;falls.push({x,pos:y,to:t,c:board[t][x],v:0,wait,pull})}
+  }
+}
+// Qua mỗi mốc 5000 điểm: chúc mừng và xóa hết ô rác, không cộng điểm
+function milestone(){
+  const m=Math.floor(score/MILE);
+  if(m<=miles)return false;
+  const big=Math.floor(m/10)>Math.floor(miles/10); // vượt mốc 50000, 100000…
+  miles=m;
+  if(big){megaReward(Math.floor(m/10)*50000);return true}
+  board.forEach((row,y)=>row.forEach((v,x)=>{if(v!==JUNK_COLOR)return;row[x]=0;
+    for(let k=0;k<6;k++)parts.push({x:x*S+S/2,y:y*S+S/2,vx:(Math.random()-.5)*260,vy:-90-Math.random()*240,t:1.8,c:k%3?'#94a3b8':'#e2e8f0'})}));
+  shake=14;beep(90,.3);
+  pops.push({text:'Chúc mừng!',x:200,y:260,t:2.6,size:52,c:'#fbbf24'},{text:`Đạt ${m*MILE} điểm`,x:200,y:312,t:2.6,size:32,c:'#f8fafc'});
+  [523,659,784,1047,784,1047,1319].forEach((f,i)=>setTimeout(()=>beep(f,.18),i*110));
+  for(let x=0;x<COLS;x++)collapse(x,ROWS-1,1,7); // chờ 1 giây xem gạch vỡ, rồi rơi chậm
+  keepCombo=falls.length>0;
+  return keepCombo;
+}
+// Mốc lớn: xóa sạch cả sân (không cộng điểm), bắn pháo hoa 2,5 giây
+function megaReward(points){
+  board.forEach((row,y)=>row.forEach((v,x)=>{if(!v)return;row[x]=0;
+    for(let k=0;k<3;k++)parts.push({x:x*S+S/2,y:y*S+S/2,vx:(Math.random()-.5)*320,vy:-60-Math.random()*260,t:1.6,c:v})}));
+  pops.push({text:'SIÊU THƯỞNG!',x:200,y:300,t:3,size:46,c:'#fbbf24'},{text:`Đạt ${points} điểm`,x:200,y:354,t:3,size:32,c:'#f8fafc'});
+  const colors=SHAPES.map(s=>s[1]);
+  for(let i=0;i<7;i++)setTimeout(()=>{
+    if(state!=='PLAYING')return;
+    const x=60+Math.random()*280,y=90+Math.random()*330,c=colors[i%colors.length];
+    for(let k=0;k<44;k++){const a=k/44*Math.PI*2,v=90+Math.random()*170;parts.push({x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v-120,t:1.5,c})}
+    beep(500+i*120,.2);shake=8;
+  },i*320);
+  // giữ sân 2,5 giây để xem pháo hoa (một ô ẩn ngoài màn hình đóng vai đồng hồ chờ)
+  falls=[{x:0,pos:-6,to:-5,c:'#000000',v:0,wait:2.5,pull:30}];
+  keepCombo=true;
+}
+// Gạch rơi nhanh dần; rơi hết mới xét ăn hàng và ra khối mới
+function fall(s){
+  for(const f of falls){
+    if(f.wait>0){f.wait-=s;continue}
+    f.v+=(f.pull||30)*s;f.pos=Math.min(f.to,f.pos+f.v*s);
+  }
+  if(falls.every(f=>f.pos>=f.to)){falls=[];beep(160,.1);settle()}
+}
 // Bom: phá các ô quanh nó trong vùng 3×3, không tính điểm
 function explode(){
   for(let y=cur.y-1;y<=cur.y+1;y++)for(let x=cur.x-1;x<=cur.x+1;x++){
@@ -191,6 +251,13 @@ function explode(){
     for(let k=0;k<6;k++)parts.push({x:x*S+S/2,y:y*S+S/2,vx:(Math.random()-.5)*420,vy:(Math.random()-.7)*420,t:1,c:board[y][x]||'#fb923c'});
     board[y][x]=0;
   }
+  // Ô phía trên vùng nổ rơi xuống, chồng lên ô bên dưới (hàng nào đầy thì được ăn ngay sau đó)
+  for(let x=Math.max(0,cur.x-1);x<=Math.min(COLS-1,cur.x+1);x++)
+    for(let y=Math.min(ROWS-1,cur.y+1);y>=0;y--){
+      if(!board[y][x])continue;
+      let t=y;while(t+1<ROWS&&!board[t+1][x])t++;
+      if(t>y){board[t][x]=board[y][x];board[y][x]=0;falls.push({x,pos:y,to:t,c:board[t][x],v:0,wait:.2})}
+    }
   shake=14;beep(80,.35);
 }
 function celebrate(full,n,gain){
@@ -221,13 +288,13 @@ function drawEffects(){
   for(const p of pops){g.globalAlpha=Math.min(1,p.t*2);g.font=`800 ${p.size}px system-ui,sans-serif`;g.fillStyle=p.c;g.fillText(p.text,p.x,p.y)}
   g.globalAlpha=1;
 }
-// Hàng rác: 25 giây một hàng, mỗi 8 hàng ăn được nhanh thêm 1 giây, nhanh nhất 9 giây
+// Hàng dâng: 25 giây một hàng, mỗi 8 hàng ăn được nhanh thêm 1 giây, nhanh nhất 9 giây
 const junkEvery=()=>Math.max(9,25-Math.floor(lines/8))*1000;
 function rise(){
   junkT=0;
   if(board[0].some(v=>v))return end();
   // Mỗi hàng rác thủng ngẫu nhiên 2–5 ô, vị trí lộn xộn
-  const row=Array(COLS).fill('#566176');
+  const row=Array(COLS).fill(JUNK_COLOR);
   for(let n=2+(Math.random()*4|0);n>0;){const x=Math.random()*COLS|0;if(row[x]){row[x]=0;n--}}
   board.shift();board.push(row);
   flash=null;shake=8;beep(110,.25);lockT=0;
@@ -251,9 +318,10 @@ function draw(){
   if(!board)return;
   g.save();
   if(shake&&state==='PLAYING')g.translate((Math.random()-.5)*shake,(Math.random()-.5)*shake);
-  board.forEach((r,y)=>r.forEach((v,x)=>{if(v)cell(g,x*S,y*S,v,S)}));
+  board.forEach((r,y)=>r.forEach((v,x)=>{if(v&&!falls.some(f=>f.x===x&&f.to===y))cell(g,x*S,y*S,v,S)}));
+  for(const f of falls)cell(g,f.x*S,f.pos*S,f.c,S);
   let gy=cur.y;while(fits(cur.m,cur.x,gy+1))gy++;
-  cur.m.forEach((r,j)=>r.forEach((v,i)=>{if(!v)return;
+  if(!falls.length)cur.m.forEach((r,j)=>r.forEach((v,i)=>{if(!v)return;
     g.strokeStyle=cur.c+'55';g.lineWidth=2;box(g,(cur.x+i)*S+4,(gy+j)*S+4,S-8,S-8,S*.2);g.stroke();
     if(v===DRILL)g.globalAlpha=Math.floor(performance.now()/160)%2?1:.3; // chớp chớp
     cell(g,(cur.x+i)*S,(cur.y+j)*S,cur.c,S);
@@ -269,11 +337,13 @@ function draw(){
 function loop(t){
   const dt=Math.min(50,t-last);last=t;
   if(state==='PLAYING'){
-    if(junk&&(junkT+=dt||0)>=junkEvery())rise();
+    played+=dt||0; // chỉ tính lúc đang chơi
+    if(falls.length)fall((dt||0)/1000);
+    else if(junk&&(junkT+=dt||0)>=junkEvery())rise();
   }
-  if(state==='PLAYING'){
+  if(state==='PLAYING'&&!falls.length){
     if(!fits(cur.m,cur.x,cur.y+1)){if((lockT+=dt||0)>=LOCK_MS)lock()}
-    else{acc+=dt||0;if(acc>=Math.max(120,800-Math.floor(lines/8)*70)*SPEEDS[speed][1]){acc=0;down()}}
+    else{acc+=dt||0;if(acc>=Math.max(200,(800-Math.floor(lines/8)*70)*SPEEDS[speed][1])){acc=0;down()}}
   }
   if(state!=='PAUSED')effects(dt||0);
   if(lines!==undefined)status();
@@ -320,7 +390,7 @@ $('newBtn').addEventListener('click',e=>{e.target.blur();clearSave();start()});
 window.addEventListener('pagehide',saveGame);
 $('pauseBtn').addEventListener('click',e=>{e.target.blur();pause()});
 $('speedBtn').addEventListener('click',e=>{speed=(speed+1)%3;e.target.textContent='Tốc độ: '+SPEEDS[speed][0]});
-$('junkBtn').addEventListener('click',e=>{junk=!junk;junkT=0;e.target.textContent='Hàng rác: '+(junk?'Bật':'Tắt')});
+$('junkBtn').addEventListener('click',e=>{junk=!junk;junkT=0;e.target.textContent='Hàng dâng: '+(junk?'Bật':'Tắt')});
 $('soundBtn').addEventListener('click',e=>{sound=!sound;e.target.textContent='Âm thanh: '+(sound?'Bật':'Tắt')});
 window.addEventListener('resize',fit);
 fit();
